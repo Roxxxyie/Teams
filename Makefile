@@ -26,7 +26,7 @@ else
   CLEAN    := rm -rf $(BUILD)
 endif
 
-.PHONY: all build run test vet clean help
+.PHONY: all build run test vet clean help web web-build web-test
 
 all: build
 
@@ -54,3 +54,17 @@ clean:
 
 help:
 	@echo Цели: build (по умолчанию), run, test, vet, clean
+
+# PYTHON can point to .venv/Scripts/python.exe (Windows) or .venv/bin/python.
+PYTHON ?= python
+
+web:
+	go run ./cmd/server -python "$(PYTHON)"
+
+web-build:
+	go build -trimpath -o $(BUILD)/Teams-web$(if $(filter Windows_NT,$(OS)),.exe,) ./cmd/server
+
+web-test:
+	go test ./internal/balance ./internal/webapp ./cmd/server
+	$(PYTHON) -m unittest solver.test_engine -v
+	node --test tests/frontend.test.cjs

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Teams — команды с балансом</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div><span class="brand">Teams<span class="dot">.</span></span><span class="tag">Сильнее вместе</span></div>
+    <div class="actions">
+      <button id="demo" class="quiet">Пример</button>
+      <button id="load-scenario" class="quiet">Открыть сценарий</button>
+      <button id="save-scenario">Сохранить сценарий</button>
+      <input id="scenario-file" type="file" accept=".json,application/json" hidden>
+    </div>
+  </header>
+  <main>
+    <section class="intro"><p class="eyebrow">РАСПРЕДЕЛЕНИЕ КОМАНД</p><h1>Хорошая команда — не случайность.</h1><p>Выберите людей, задайте правила. Мы найдём состав, с которым можно начинать.</p></section>
+    <div id="notice" role="status" aria-live="polite" hidden></div>
+    <div class="workspace">
+      <div class="setup">
+        <section class="panel">
+          <div class="section-heading"><h2><span class="step">01</span> Участники</h2><span id="people-count" class="badge"></span></div>
+          <div class="actions wrap"><button id="add-person">+ Добавить</button><button id="import-file">Загрузить файл</button><button id="toggle-paste" class="quiet">Вставить таблицу</button><input id="people-file" type="file" accept=".json,.csv,.tsv,.txt" hidden></div>
+          <p class="hint">JSON старого формата или CSV/TSV с колонками <code>id,name,points</code>. Баллы: 0–100.</p>
+          <div id="paste-area" hidden><label for="paste-input">Таблица с заголовками (из Excel или CSV)</label><textarea id="paste-input" rows="4" placeholder="id,name,points&#10;E01,Анна,75"></textarea><button id="import-text">Проверить и загрузить</button></div>
+          <div class="filter-row"><input id="search" type="search" placeholder="Найти участника…" aria-label="Поиск участника"><label class="inline"><input id="select-all" type="checkbox"> Выбрать всех</label></div>
+          <div class="table-scroll"><table class="people-table"><thead><tr><th><span class="sr-only">Выбор</span></th><th>ID</th><th>Имя</th><th>Баллы</th><th><span class="sr-only">Удалить</span></th></tr></thead><tbody id="people"></tbody></table></div>
+          <p id="empty-people" class="hint">Добавьте участников или откройте пример.</p>
+        </section>
+        <section class="panel">
+          <div class="section-heading"><h2><span class="step">02</span> Параметры</h2></div>
+          <div class="form-grid">
+            <label>Количество команд<input id="team-count" type="number" min="1" max="300" value="3" required></label>
+            <label>Численность<select id="size-mode"><option value="equal">Поровну (разница ≤ 1)</option><option value="exact">Точный размер</option><option value="range">Диапазон размеров</option></select></label>
+            <label id="exact-field" hidden>Человек в команде<input id="exact-size" type="number" min="1" max="300" value="4" required></label>
+            <label id="min-field" hidden>Минимум<input id="min-size" type="number" min="1" max="300" value="2" required></label>
+            <label id="max-field" hidden>Максимум<input id="max-size" type="number" min="1" max="300" value="6" required></label>
+            <label>Режим<select id="mode"><option value="balanced">Баланс сумм баллов</option><option value="random">Без баланса (случайный вариант)</option></select></label>
+            <label>Наставничество<select id="mentorship"><option value="off">Не учитывать</option><option value="soft">Желательно</option><option value="hard">Обязательно</option></select></label>
+            <label>Вариант (seed)<input id="seed" type="number" min="0" max="2147483647" value="0" required></label>
+            <label>Время поиска, сек.<input id="time-limit" type="number" min="1" max="15" value="5" required></label>
+          </div>
+          <p class="hint">Наставничество: в команде с новичком (0–25) есть опытный (75+).</p>
+        </section>
+        <section class="panel">
+          <div class="section-heading"><h2><span class="step">03</span> Правила</h2><button id="add-rule">+ Правило</button></div>
+          <p class="hint">Жёсткие правила обязательны. Мягкие — пожелания с весом 1–100.</p>
+          <div id="rules"></div>
+        </section>
+        <div class="run-bar"><button id="solve" class="primary">Сформировать команды <span aria-hidden="true">↗</span></button><button id="next-seed">Другой вариант</button><span id="run-state" role="status"></span></div>
+      </div>
+      <section class="results" aria-labelledby="result-heading">
+        <div class="section-heading"><div><p class="eyebrow">РЕЗУЛЬТАТ</p><h2 id="result-heading">У каждой команды — свой состав</h2></div></div>
+        <div id="stale" class="stale" hidden>Настройки изменились. Ниже — предыдущий результат; пересчитайте команды.</div>
+        <div id="result-empty" class="result-placeholder"><span aria-hidden="true">✳</span><h3>Здесь соберутся ваши команды</h3><p>Добавьте участников и запустите распределение.<br>Обязательные правила останутся обязательными.</p></div>
+        <div id="result" hidden>
+          <div id="result-status" class="result-status"></div>
+          <div id="metrics" class="metrics"></div>
+          <div class="export-bar actions wrap"><button id="copy-result">Копировать</button><button id="export-csv">CSV</button><button id="export-json">JSON</button><button id="export-txt">TXT</button><label class="inline"><input id="include-points" type="checkbox"> Включить баллы в экспорт</label></div>
+          <div id="teams" class="teams"></div>
+          <details class="panel report"><summary>Проверка правил <span id="report-count"></span></summary><div id="report"></div></details>
+        </div>
+      </section>
+    </div>
+  </main>
+  <footer>Локальный инструмент · Без аккаунтов и серверного хранения · Файлы сценариев содержат персональные данные</footer>
+</body>
+</html>

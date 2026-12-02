@@ -1,0 +1,27 @@
+name: Web
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - run: python -m pip install -r solver/requirements.txt
+      - run: python -m unittest solver.test_engine -v
+      - run: node --test tests/frontend.test.cjs
+      - name: Go tests and real worker integration
+        env:
+          CGO_ENABLED: '0'
+        run: TEAMS_PYTHON="$(command -v python)" go test ./internal/balance ./internal/webapp ./cmd/server
+      - run: go vet ./internal/balance ./internal/webapp ./cmd/server
+      - run: go build -o build/teams-web ./cmd/server

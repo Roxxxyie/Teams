@@ -2,3 +2,6 @@
 *.exe
 teams
 build/
+.venv/
+__pycache__/
+*.pyc
