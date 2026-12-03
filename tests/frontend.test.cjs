@@ -109,3 +109,25 @@ test('changes during in-flight calculation mark the arriving result stale', asyn
   assert.equal(a.elements.get('stale').hidden, false);
   assert.equal(a.run('state.busy'), false);
 });
+
+test('timezones default to MSK+4 and survive scenarios, requests and exports', () => {
+  const a = app(); a.elements.get('demo').click();
+  assert.equal(a.run('state.participants[0].timezone'), 4);
+  assert.equal(a.plain('validatePeople([{id:"old",name:"Old",points:50}])')[0].timezone, 4);
+  a.run('state.participants[0].timezone = 0; setConfig({...defaults,timezone_mode:"same",timezone_severity:"soft",timezone_weight:11})');
+  const raw = a.plain('({schema_version:1,participants:state.participants,config:config(),rules:state.rules})');
+  const parsed = a.plain(`validateScenario(${JSON.stringify(raw)})`);
+  assert.equal(parsed.people[0].timezone, 0);
+  assert.equal(parsed.c.timezone_mode, 'same');
+  assert.equal(parsed.c.timezone_weight, 11);
+  assert.equal(a.plain('requestSnapshot()').participants[0].timezone, 0);
+  assert.equal(a.elements.get('timezone-weight-field').hidden, false);
+  const r = sampleResult(); r.teams[0].members[0].timezone = 0;
+  a.run(`state.result = ${JSON.stringify(r)}`);
+  assert.equal(a.plain('publicJSON()').teams[0].members[0].timezone, 0);
+  assert.match(a.run('textResult()'), /МСК\+0/);
+  assert.match(a.run('csvResult()'), /"timezone"/);
+  assert.throws(() => a.run('validatePeople([{id:"bad",name:"Bad",points:50,timezone:null}])'));
+  raw.config.timezone_weight = 0;
+  assert.throws(() => a.run(`validateScenario(${JSON.stringify(raw)})`));
+});

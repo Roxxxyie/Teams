@@ -26,10 +26,10 @@
         <section class="panel">
           <div class="section-heading"><h2><span class="step">01</span> Участники</h2><span id="people-count" class="badge"></span></div>
           <div class="actions wrap"><button id="add-person">+ Добавить</button><button id="import-file">Загрузить файл</button><button id="toggle-paste" class="quiet">Вставить таблицу</button><input id="people-file" type="file" accept=".json,.csv,.tsv,.txt" hidden></div>
-          <p class="hint">JSON старого формата или CSV/TSV с колонками <code>id,name,points</code>. Баллы: 0–100.</p>
+          <p class="hint">JSON или CSV/TSV: <code>id,name,points</code>, необязательно <code>timezone</code> (0, 2, 4, 6). По умолчанию МСК+4.</p>
           <div id="paste-area" hidden><label for="paste-input">Таблица с заголовками (из Excel или CSV)</label><textarea id="paste-input" rows="4" placeholder="id,name,points&#10;E01,Анна,75"></textarea><button id="import-text">Проверить и загрузить</button></div>
           <div class="filter-row"><input id="search" type="search" placeholder="Найти участника…" aria-label="Поиск участника"><label class="inline"><input id="select-all" type="checkbox"> Выбрать всех</label></div>
-          <div class="table-scroll"><table class="people-table"><thead><tr><th><span class="sr-only">Выбор</span></th><th>ID</th><th>Имя</th><th>Баллы</th><th><span class="sr-only">Удалить</span></th></tr></thead><tbody id="people"></tbody></table></div>
+          <div class="table-scroll"><table class="people-table"><thead><tr><th><span class="sr-only">Выбор</span></th><th>ID</th><th>Имя</th><th>Баллы</th><th>Пояс</th><th><span class="sr-only">Удалить</span></th></tr></thead><tbody id="people"></tbody></table></div>
           <p id="empty-people" class="hint">Добавьте участников или откройте пример.</p>
         </section>
         <section class="panel">
@@ -42,6 +42,9 @@
             <label id="max-field" hidden>Максимум<input id="max-size" type="number" min="1" max="300" value="6" required></label>
             <label>Режим<select id="mode"><option value="balanced">Баланс сумм баллов</option><option value="random">Без баланса (случайный вариант)</option></select></label>
             <label>Наставничество<select id="mentorship"><option value="off">Не учитывать</option><option value="soft">Желательно</option><option value="hard">Обязательно</option></select></label>
+            <label>Часовые пояса<select id="timezone-mode"><option value="off">Не учитывать</option><option value="same">Одинаковые в команде</option><option value="different">Все разные в команде</option></select></label>
+            <label id="timezone-severity-field" hidden>Правило поясов<select id="timezone-severity"><option value="hard">Жёсткое</option><option value="soft">Мягкое</option></select></label>
+            <label id="timezone-weight-field" hidden>Вес за нарушающую пару<input id="timezone-weight" type="number" min="1" max="100" value="5" required></label>
             <label>Вариант (seed)<input id="seed" type="number" min="0" max="2147483647" value="0" required></label>
             <label>Время поиска, сек.<input id="time-limit" type="number" min="1" max="15" value="5" required></label>
           </div>

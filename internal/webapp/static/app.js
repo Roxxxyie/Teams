@@ -5,11 +5,15 @@ const state = { participants: [], rules: [], result: null, resultRequest: null, 
 const configFields = {
   team_count: "team-count", size_mode: "size-mode", exact_size: "exact-size",
   min_size: "min-size", max_size: "max-size", mode: "mode", mentorship: "mentorship",
-  seed: "seed", time_limit_seconds: "time-limit"
+  seed: "seed", time_limit_seconds: "time-limit", timezone_mode: "timezone-mode",
+  timezone_severity: "timezone-severity", timezone_weight: "timezone-weight"
 };
-const numericFields = new Set(["team_count", "exact_size", "min_size", "max_size", "seed", "time_limit_seconds"]);
-const defaults = { team_count: 3, size_mode: "equal", exact_size: 4, min_size: 2, max_size: 6, mode: "balanced", mentorship: "off", seed: 0, time_limit_seconds: 5 };
-const typeNames = { together: "Вместе", apart: "Раздельно", fixed: "Закрепить в команде", size: "Численность", mentorship: "Наставничество" };
+const numericFields = new Set(["team_count", "exact_size", "min_size", "max_size", "seed", "time_limit_seconds", "timezone_weight"]);
+const defaults = { team_count: 3, size_mode: "equal", exact_size: 4, min_size: 2, max_size: 6, mode: "balanced", mentorship: "off", seed: 0, time_limit_seconds: 5, timezone_mode: "off", timezone_severity: "hard", timezone_weight: 5 };
+const timezones = [0, 2, 4, 6];
+const defaultTimezone = 4;
+const timezoneLabel = zone => `МСК+${zone ?? defaultTimezone}`;
+const typeNames = { together: "Вместе", apart: "Раздельно", fixed: "Закрепить в команде", size: "Численность", mentorship: "Наставничество", timezone: "Часовые пояса" };
 
 function node(tag, text, className) {
   const el = document.createElement(tag);
@@ -32,9 +36,11 @@ function setConfig(c) {
 function sizeVisibility() {
   $("exact-field").hidden = $("size-mode").value !== "exact";
   $("min-field").hidden = $("max-field").hidden = $("size-mode").value !== "range";
+  $("timezone-severity-field").hidden = $("timezone-mode").value === "off";
+  $("timezone-weight-field").hidden = $("timezone-mode").value === "off" || $("timezone-severity").value !== "soft";
 }
 function requestSnapshot() {
-  const selected = state.participants.filter(p => p.selected).map(({ id, name, points }) => ({ id, name, points }));
+  const selected = state.participants.filter(p => p.selected).map(({ id, name, points, timezone }) => ({ id, name, points, timezone: timezone ?? defaultTimezone }));
   return { participants: selected, config: config(), rules: structuredClone(state.rules) };
 }
 function updateCount() {
@@ -68,6 +74,9 @@ function renderPeople() {
       input.onchange = () => renderRules();
       cell(input);
     }
+    cell(select(timezones.map(z => [String(z), timezoneLabel(z)]), String(p.timezone ?? defaultTimezone), value => {
+      p.timezone = Number(value); changed();
+    }, `Часовой пояс: ${p.name || p.id}`));
     const remove = node("button", "×", "delete"); remove.setAttribute("aria-label", `Удалить ${p.name || p.id}`);
     remove.onclick = () => {
       const affected = state.rules.some(r => r.participant_ids.includes(p.id));
@@ -124,7 +133,9 @@ function validatePeople(people) {
     ids.add(id);
     if (typeof p.name !== "string" || p.name.length > 200 || !Number.isInteger(p.points) || p.points < 0 || p.points > 100) throw Error(`Участник ${id}: имя до 200 символов, целые баллы 0–100`);
     if (p.selected !== undefined && typeof p.selected !== "boolean") throw Error("selected должно быть логическим значением");
-    return { id, name: p.name, points: p.points, selected: p.selected !== false };
+    const timezone = p.timezone === undefined ? defaultTimezone : p.timezone;
+    if (!Number.isInteger(timezone) || !timezones.includes(timezone)) throw Error(`Участник ${id}: допустимы МСК+0, МСК+2, МСК+4, МСК+6`);
+    return { id, name: p.name, points: p.points, timezone, selected: p.selected !== false };
   });
 }
 function validateScenario(raw) {
@@ -134,6 +145,7 @@ function validateScenario(raw) {
   for (const key of numericFields) if (!Number.isInteger(c[key])) throw Error(`Параметр ${key} должен быть целым числом`);
   if (c.team_count < 1 || c.team_count > 300 || c.exact_size < 1 || c.exact_size > 300 || c.min_size < 1 || c.max_size > 300 || c.max_size < c.min_size || c.seed < 0 || c.seed > 2147483647 || c.time_limit_seconds < 1 || c.time_limit_seconds > 15) throw Error("Параметры сценария вне допустимых границ");
   if (!["equal", "exact", "range"].includes(c.size_mode) || !["balanced", "random"].includes(c.mode) || !["off", "hard", "soft"].includes(c.mentorship)) throw Error("Неизвестный режим сценария");
+  if (!["off", "same", "different"].includes(c.timezone_mode) || !["hard", "soft"].includes(c.timezone_severity) || c.timezone_weight < 1 || c.timezone_weight > 100) throw Error("Некорректное правило часовых поясов");
   const ruleIds = new Set();
   const rules = raw.rules.map(r => {
     if (!r || typeof r.id !== "string" || !r.id || r.id.length > 100 || ruleIds.has(r.id) || !["together", "apart", "fixed"].includes(r.type) || !["hard", "soft"].includes(r.severity)) throw Error("Некорректное правило сценария");
@@ -165,7 +177,7 @@ async function solve() {
     validatePeople(state.participants);
     const c = config();
     for (const [key, id] of Object.entries(configFields)) {
-      const active = !["exact_size", "min_size", "max_size"].includes(key) || (key === "exact_size" ? c.size_mode === "exact" : c.size_mode === "range");
+      const active = key === "timezone_weight" ? c.timezone_mode !== "off" && c.timezone_severity === "soft" : !["exact_size", "min_size", "max_size"].includes(key) || (key === "exact_size" ? c.size_mode === "exact" : c.size_mode === "range");
       if (active && !$(id).reportValidity()) return;
     }
     const request = requestSnapshot(), revision = state.revision;
@@ -196,7 +208,7 @@ function renderResult() {
     head.append(node("h3", `Команда ${team.id}`), node("p", `${team.members.length} чел. · ${team.total} баллов`)); card.append(head);
     const list = node("ul", undefined, "team-members");
     for (const p of team.members) {
-      const li = node("li"), name = node("span", p.name || "Без имени", "person-name"); name.append(node("small", p.id));
+      const li = node("li"), name = node("span", p.name || "Без имени", "person-name"); name.append(node("small", `${p.id} · ${timezoneLabel(p.timezone)}`));
       li.append(name, node("span", p.points, "points")); list.append(li);
     }
     card.append(list, node("div", `Опытных: ${team.experts} · Новичков: ${team.novices}`, "team-foot")); $("teams").append(card);
@@ -218,7 +230,7 @@ function exportGuard() {
 }
 function textResult() {
   const points = $("include-points").checked;
-  return state.result.teams.map(t => `Команда ${t.id} — ${t.members.length} чел.${points ? `, ${t.total} баллов` : ""}\n` + t.members.map(p => `  ${p.name || "Без имени"} (${p.id})${points ? ` — ${p.points}` : ""}`).join("\n")).join("\n\n");
+  return state.result.teams.map(t => `Команда ${t.id} — ${t.members.length} чел.${points ? `, ${t.total} баллов` : ""}\n` + t.members.map(p => `  ${p.name || "Без имени"} (${p.id}, ${timezoneLabel(p.timezone)})${points ? ` — ${p.points}` : ""}`).join("\n")).join("\n\n");
 }
 // Every cell is quoted; neutralize Excel formula prefixes even after leading whitespace.
 function csvCell(value) {
@@ -226,13 +238,13 @@ function csvCell(value) {
   return '"' + text.replaceAll('"', '""') + '"';
 }
 function csvResult() {
-  const points = $("include-points").checked, rows = [["team", "id", "name", ...(points ? ["points"] : [])]];
-  state.result.teams.forEach(t => t.members.forEach(p => rows.push([t.id, p.id, p.name, ...(points ? [p.points] : [])])));
+  const points = $("include-points").checked, rows = [["team", "id", "name", "timezone", ...(points ? ["points"] : [])]];
+  state.result.teams.forEach(t => t.members.forEach(p => rows.push([t.id, p.id, p.name, p.timezone ?? defaultTimezone, ...(points ? [p.points] : [])])));
   return "\uFEFF" + rows.map(row => row.map(csvCell).join(",")).join("\r\n");
 }
 function publicJSON() {
   const r = state.result, points = $("include-points").checked;
-  const teams = r.teams.map(t => ({ id: t.id, members: t.members.map(p => ({ id: p.id, name: p.name, ...(points ? { points: p.points } : {}) })), ...(points ? { total: t.total } : {}) }));
+  const teams = r.teams.map(t => ({ id: t.id, members: t.members.map(p => ({ id: p.id, name: p.name, timezone: p.timezone ?? defaultTimezone, ...(points ? { points: p.points } : {}) })), ...(points ? { total: t.total } : {}) }));
   // Internal rules, experience categories and penalties never enter a public export.
   return { schema_version: 1, status: r.status, seed: r.seed, teams };
 }
@@ -240,7 +252,7 @@ function publicJSON() {
 $("add-person").onclick = () => {
   if (state.participants.length >= 300) { notice("Максимум 300 участников"); return; }
   let n = 1; while (state.participants.some(p => p.id === `E${n}`)) n++;
-  state.participants.push({ id: `E${n}`, name: "", points: 50, selected: true }); changed(); renderPeople(); renderRules();
+  state.participants.push({ id: `E${n}`, name: "", points: 50, timezone: defaultTimezone, selected: true }); changed(); renderPeople(); renderRules();
 };
 $("add-rule").onclick = () => {
   if (state.rules.length >= 500) { notice("Максимум 500 правил"); return; }
@@ -280,7 +292,7 @@ $("scenario-file").onchange = async event => {
 $("demo").onclick = () => {
   if (state.participants.length && !confirm("Заменить текущий список примером?")) return;
   const names = ["Анна", "Борис", "Вера", "Глеб", "Дарья", "Егор", "Жанна", "Захар", "Ирина", "Кирилл", "Лера", "Максим"];
-  state.participants = names.map((name, i) => ({ id: `E${i + 1}`, name, points: [100, 75, 75, 50, 50, 50, 25, 25, 25, 25, 0, 0][i], selected: true }));
+  state.participants = names.map((name, i) => ({ id: `E${i + 1}`, name, points: [100, 75, 75, 50, 50, 50, 25, 25, 25, 25, 0, 0][i], timezone: defaultTimezone, selected: true }));
   state.rules = [{ id: "rule-1", type: "apart", severity: "soft", participant_ids: ["E1", "E2"], weight: 10 }];
   setConfig({ ...defaults, mentorship: "hard" }); changed(); renderPeople(); renderRules(); notice();
 };

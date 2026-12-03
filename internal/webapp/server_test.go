@@ -155,3 +155,35 @@ func TestWorkerIntegration(t *testing.T) {
 		t.Fatalf("worker: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestTimezoneImport(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		zone int
+	}{
+		{"id,name,points\nE1,Anna,75", 4},
+		{"id,name,points,timezone\nE1,Anna,75,0", 0},
+		{"id,name,points,timezone\nE1,Anna,75,МСК+2", 2},
+		{"id\tname\tpoints\ttimezone\nE1\tAnna\t75\t6", 6},
+		{"id,name,points,timezone\nE1,Anna,75,", 4},
+		{`{"items":[{"id":1,"name":"Anna","points":75}]}`, 4},
+		{`{"items":[{"id":1,"name":"Anna","points":75,"timezone":0}]}`, 0},
+	} {
+		people, err := parseImport([]byte(tc.text))
+		if err != nil || len(people) != 1 || people[0].Timezone != tc.zone {
+			t.Fatalf("timezone import: %q, %v, %v", tc.text, people, err)
+		}
+	}
+	for _, text := range []string{
+		"id,name,points,timezone\nE1,Anna,75,1",
+		"id,name,points,timezone\nE1,Anna,75,4.0",
+		`{"items":[{"id":1,"points":75,"timezone":null}]}`,
+		`{"items":[{"id":1,"points":75,"timezone":true}]}`,
+		`{"items":[{"id":1,"points":75,"timezone":8}]}`,
+		`{"items":[{"id":1,"points":75,"timezone":4,"point":3}]}`,
+	} {
+		if _, err := parseImport([]byte(text)); err == nil {
+			t.Fatalf("accepted invalid timezone/field: %s", text)
+		}
+	}
+}

@@ -136,6 +136,76 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(p.returncode, 0)
             self.assertEqual(json.loads(p.stdout)["status"], expected)
 
+    def test_timezone_default_and_strict_validation(self):
+        req = scenario(timezone_mode="same")
+        result = solve(req)
+        self.assert_valid(req, result)
+        self.assertTrue(all(p["timezone"] == 4 for t in result["teams"] for p in t["members"]))
+        for value in (None, True, 4.0, "МСК+4", 1, -2, 8):
+            req = scenario()
+            req["participants"][0]["timezone"] = value
+            with self.subTest(value=value), self.assertRaises(ValidationError):
+                solve(req)
+        for field, value in (("timezone_mode", "mixed"), ("timezone_severity", "off"), ("timezone_weight", True), ("timezone_weight", 0)):
+            req = scenario(**{field: value})
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                solve(req)
+
+    def test_timezone_hard_modes(self):
+        for mode, zones in (("same", [0, 0, 2, 2, 4, 4]), ("different", [0, 0, 2, 2, 4, 4])):
+            req = scenario(team_count=3 if mode == "same" else 2, timezone_mode=mode, timezone_severity="hard")
+            for p, zone in zip(req["participants"], zones):
+                p["timezone"] = zone
+            result = solve(req)
+            self.assert_valid(req, result)
+            for team in result["teams"]:
+                unique = {p["timezone"] for p in team["members"]}
+                self.assertEqual(len(unique), 1 if mode == "same" else len(team["members"]))
+        req = scenario(timezone_mode="different")  # Old records all default to MSK+4.
+        self.assertEqual(solve(req)["status"], "INFEASIBLE")
+        req = scenario((50,) * 5, team_count=1, timezone_mode="different")
+        for p, z in zip(req["participants"], [0, 2, 4, 6, 0]):
+            p["timezone"] = z
+        self.assertEqual(solve(req)["status"], "INFEASIBLE")
+
+    def test_timezone_conflict_with_together_and_off(self):
+        req = scenario((50,) * 4, timezone_mode="same")
+        for p, z in zip(req["participants"], [0, 0, 6, 6]):
+            p["timezone"] = z
+        req["rules"] = [rule("mixed-pair", "together", ["0", "2"])]
+        result = solve(req)
+        self.assertEqual(result["status"], "INFEASIBLE")
+        self.assertTrue(any("Часовые пояса" in c for c in result["conflicts"]))
+        req["config"]["timezone_mode"] = "off"
+        result = solve(req)
+        self.assert_valid(req, result)
+        self.assertFalse(any(r["type"] == "timezone" for r in result["rules_report"]))
+
+    def test_timezone_soft_pair_cost(self):
+        # 0,0,2,4,4: 2 matching pairs and 8 mixed pairs.
+        for mode, expected_pairs in (("same", 8), ("different", 2)):
+            req = scenario((50,) * 5, team_count=1, timezone_mode=mode, timezone_severity="soft", timezone_weight=7)
+            for p, z in zip(req["participants"], [0, 0, 2, 4, 4]):
+                p["timezone"] = z
+            result = solve(req)
+            self.assert_valid(req, result)
+            self.assertEqual(result["metrics"]["soft_penalty"], expected_pairs * 7)
+            self.assertEqual(result["metrics"]["soft_violations"], 1)
+
+    def test_timezone_optimum_against_enumeration(self):
+        for mode in ("same", "different"):
+            req = scenario((100, 75, 50, 25, 25, 0), timezone_mode=mode, timezone_severity="soft", timezone_weight=9)
+            for p, z in zip(req["participants"], [0, 0, 2, 4, 4, 6]):
+                p["timezone"] = z
+            best = float("inf")
+            for choices in itertools.product((1, 2), repeat=6):
+                result = evaluate(req, {str(i): t for i, t in enumerate(choices)})
+                if all(r["satisfied"] for r in result["rules_report"] if r["severity"] == "hard"):
+                    best = min(best, result["metrics"]["spread"] + result["metrics"]["soft_penalty"])
+            result = solve(req)
+            self.assertEqual(result["status"], "OPTIMAL")
+            self.assertEqual(result["metrics"]["primary_objective"], best)
+
 
 if __name__ == "__main__":
     unittest.main()

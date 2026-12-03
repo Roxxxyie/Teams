@@ -8,6 +8,10 @@ class ValidationError(ValueError):
     pass
 
 
+TIMEZONES = (0, 2, 4, 6)
+DEFAULT_TIMEZONE = 4
+
+
 def integer(value, name, minimum, maximum):
     if type(value) is not int or not minimum <= value <= maximum:
         raise ValidationError(f"{name}: ожидается целое число {minimum}..{maximum}")
@@ -31,7 +35,7 @@ def validate(request):
     for p in people:
         if not isinstance(p, dict):
             raise ValidationError("Участник должен быть объектом")
-        known_keys(p, ("id", "name", "points"), "Участник")
+        known_keys(p, ("id", "name", "points", "timezone"), "Участник")
         if not isinstance(p.get("id"), str) or not p["id"].strip() or len(p["id"]) > 100:
             raise ValidationError("ID участника: непустая строка до 100 символов")
         if p["id"] in ids:
@@ -40,10 +44,13 @@ def validate(request):
         if not isinstance(p.get("name"), str) or len(p["name"]) > 200:
             raise ValidationError("Имя должно быть строкой до 200 символов")
         integer(p.get("points"), f"Баллы {p['id']}", 0, 100)
+        zone = p.get("timezone", DEFAULT_TIMEZONE)
+        if type(zone) is not int or zone not in TIMEZONES:
+            raise ValidationError(f"Часовой пояс {p['id']}: допустимы МСК+0, МСК+2, МСК+4, МСК+6")
     c = request.get("config", {})
     if not isinstance(c, dict):
         raise ValidationError("config должен быть объектом")
-    known_keys(c, ("team_count", "size_mode", "exact_size", "min_size", "max_size", "mode", "mentorship", "seed", "time_limit_seconds"), "config")
+    known_keys(c, ("team_count", "size_mode", "exact_size", "min_size", "max_size", "mode", "mentorship", "seed", "time_limit_seconds", "timezone_mode", "timezone_severity", "timezone_weight"), "config")
     k = integer(c.get("team_count", 2), "Количество команд", 1, len(people))
     size = c.get("size_mode", "equal")
     if size == "equal":
@@ -63,6 +70,11 @@ def validate(request):
     mentor = c.get("mentorship", "off")
     if mentor not in ("off", "hard", "soft"):
         raise ValidationError("Наставничество: off, hard или soft")
+    if c.get("timezone_mode", "off") not in ("off", "same", "different"):
+        raise ValidationError("Часовые пояса: off, same или different")
+    if c.get("timezone_severity", "hard") not in ("hard", "soft"):
+        raise ValidationError("Правило часовых поясов: hard или soft")
+    integer(c.get("timezone_weight", 5), "Вес часовых поясов", 1, 100)
     seed = integer(c.get("seed", 0), "Seed", 0, 2147483647)
     seconds = integer(c.get("time_limit_seconds", 5), "Лимит времени", 1, 15)
     rules = request.get("rules", [])
@@ -105,7 +117,7 @@ def evaluate(request, assignment):
                            penalty=0 if ok or severity == "hard" else weight))
 
     for t in range(1, k + 1):
-        members = [p for p in people if assignment[p["id"]] == t]
+        members = [dict(p, timezone=p.get("timezone", DEFAULT_TIMEZONE)) for p in people if assignment[p["id"]] == t]
         total = sum(p["points"] for p in members)
         experts = sum(p["points"] >= 75 for p in members)
         novices = sum(p["points"] <= 25 for p in members)
@@ -115,6 +127,16 @@ def evaluate(request, assignment):
         if mentor != "off":
             add(f"mentor-{t}", "mentorship", mentor, not novices or experts > 0,
                 f"Команда {t}: опытных {experts}, новичков {novices}", 20)
+        zone_mode = c.get("timezone_mode", "off")
+        if zone_mode != "off":
+            counts = [sum(p["timezone"] == z for p in members) for z in TIMEZONES]
+            same_pairs = sum(count * (count - 1) // 2 for count in counts)
+            violations = len(members) * (len(members) - 1) // 2 - same_pairs if zone_mode == "same" else same_pairs
+            description = "одинаковые пояса" if zone_mode == "same" else "все пояса разные"
+            distribution = ", ".join(f"МСК+{z}: {count}" for z, count in zip(TIMEZONES, counts) if count)
+            add(f"timezone-{t}", "timezone", c.get("timezone_severity", "hard"), violations == 0,
+                f"Команда {t}: {description}; {distribution}; нарушающих пар: {violations}",
+                violations * c.get("timezone_weight", 5))
     for r in rules:
         a = assignment[r["participant_ids"][0]]
         kind = r["type"]
@@ -149,6 +171,8 @@ def solve(request):
         return guard
 
     capacity = hard_guard("Численность команд")
+    zone_mode = c.get("timezone_mode", "off")
+    zone_severity = c.get("timezone_severity", "hard")
     totals = []
     for t in range(1, k + 1):
         count = sum(x[p["id"], t] for p in people)
@@ -157,6 +181,41 @@ def solve(request):
         total = model.new_int_var(0, 30000, f"total_{t}")
         model.add(total == sum(p["points"] * x[p["id"], t] for p in people))
         totals.append(total)
+        if zone_mode != "off":
+            # Aggregate by four categories instead of introducing O(N² × K) pair variables.
+            counts = []
+            for z in TIMEZONES:
+                count_z = model.new_int_var(0, len(people), f"zone_{t}_{z}")
+                model.add(count_z == sum(x[p["id"], t] for p in people if p.get("timezone", DEFAULT_TIMEZONE) == z))
+                counts.append(count_z)
+            if zone_severity == "hard":
+                guard = hard_guard(f"Часовые пояса команды {t}: {'одинаковые' if zone_mode == 'same' else 'все разные'}")
+                if zone_mode == "same":
+                    present = []
+                    for z, count_z in zip(TIMEZONES, counts):
+                        has_zone = model.new_bool_var(f"has_zone_{t}_{z}")
+                        model.add(count_z >= 1).only_enforce_if(has_zone)
+                        model.add(count_z == 0).only_enforce_if(has_zone.Not())
+                        present.append(has_zone)
+                    model.add(sum(present) <= 1).only_enforce_if(guard)
+                else:
+                    for count_z in counts:
+                        model.add(count_z <= 1).only_enforce_if(guard)
+            else:
+                weight = c.get("timezone_weight", 5)
+                if zone_mode == "same":
+                    for a in range(4):
+                        for b in range(a + 1, 4):
+                            pairs = model.new_int_var(0, len(people) ** 2, f"cross_zone_{t}_{a}_{b}")
+                            model.add_multiplication_equality(pairs, [counts[a], counts[b]])
+                            penalties.append(weight * pairs)
+                else:
+                    for z, count_z in zip(TIMEZONES, counts):
+                        square = model.new_int_var(0, len(people) ** 2, f"zone_square_{t}_{z}")
+                        pairs = model.new_int_var(0, len(people) ** 2, f"same_zone_{t}_{z}")
+                        model.add_multiplication_equality(square, [count_z, count_z])
+                        model.add(2 * pairs == square - count_z)
+                        penalties.append(weight * pairs)
         if mentor != "off":
             has_novice = model.new_bool_var(f"novices_{t}")
             novice_count = sum(x[p["id"], t] for p in people if p["points"] <= 25)

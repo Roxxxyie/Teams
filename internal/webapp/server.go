@@ -178,10 +178,13 @@ func newHandler(run runner) http.Handler {
 }
 
 type participant struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Points int    `json:"points"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Points   int    `json:"points"`
+	Timezone int    `json:"timezone"`
 }
+
+func validTimezone(zone int) bool { return zone == 0 || zone == 2 || zone == 4 || zone == 6 }
 
 func parseImport(data []byte) ([]participant, error) {
 	if !utf8.Valid(data) {
@@ -193,13 +196,40 @@ func parseImport(data []byte) ([]participant, error) {
 		if !json.Valid([]byte(text)) {
 			return nil, fmt.Errorf("Ожидается один корректный JSON-объект")
 		}
-		// Preserve strict validation and numeric-ID compatibility of the desktop format.
-		old, err := balance.Parse([]byte(text))
+		// Strip the optional web-only field before the strict desktop parser.
+		// Keep all other fields intact so misspellings still produce validation errors.
+		var root map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(text), &root); err != nil {
+			return nil, fmt.Errorf("Ожидается JSON-объект")
+		}
+		var items []map[string]json.RawMessage
+		if raw, ok := root["items"]; ok {
+			if err := json.Unmarshal(raw, &items); err != nil {
+				return nil, fmt.Errorf("items должен быть списком участников")
+			}
+		}
+		zones := make([]int, len(items))
+		for i, item := range items {
+			zones[i] = 4
+			if raw, exists := item["timezone"]; exists {
+				var zone *int
+				if json.Unmarshal(raw, &zone) != nil || zone == nil || !validTimezone(*zone) {
+					return nil, fmt.Errorf("Участник №%d: timezone должен быть 0, 2, 4 или 6", i+1)
+				}
+				zones[i] = *zone
+				delete(item, "timezone")
+			}
+		}
+		if _, ok := root["items"]; ok {
+			root["items"], _ = json.Marshal(items)
+		}
+		cleaned, _ := json.Marshal(root)
+		old, err := balance.Parse(cleaned)
 		if err != nil {
 			return nil, err
 		}
-		for _, p := range old {
-			people = append(people, participant{strconv.Itoa(p.ID), p.Name, p.Points})
+		for i, p := range old {
+			people = append(people, participant{ID: strconv.Itoa(p.ID), Name: p.Name, Points: p.Points, Timezone: zones[i]})
 		}
 	} else {
 		reader := csv.NewReader(strings.NewReader(text))
@@ -234,7 +264,18 @@ func parseImport(data []byte) ([]participant, error) {
 			if err != nil {
 				return nil, fmt.Errorf("Строка %d: баллы должны быть целыми", i+2)
 			}
-			people = append(people, participant{strings.TrimSpace(row[columns["id"]]), strings.TrimSpace(row[columns["name"]]), points})
+			zone := 4
+			if col, exists := columns["timezone"]; exists {
+				value := strings.TrimSpace(row[col])
+				if value != "" {
+					value = strings.TrimPrefix(strings.ToUpper(value), "МСК+")
+					zone, err = strconv.Atoi(value)
+					if err != nil || !validTimezone(zone) {
+						return nil, fmt.Errorf("Строка %d: timezone должен быть 0, 2, 4, 6 или МСК+0/2/4/6", i+2)
+					}
+				}
+			}
+			people = append(people, participant{ID: strings.TrimSpace(row[columns["id"]]), Name: strings.TrimSpace(row[columns["name"]]), Points: points, Timezone: zone})
 		}
 	}
 	if len(people) == 0 || len(people) > 300 {
